@@ -1,13 +1,12 @@
 <?php
 /**
- * WHMCS Hourly Billing Addon Module
+ * Hourly Billing addon for WHMCS.
  *
- * Provides hourly billing for any WHMCS product using Credit Balance.
- * Charges client credit every hour, suspends on zero balance,
- * and terminates after a configurable grace period.
+ * This module lets selected WHMCS products be billed hourly from the
+ * client's credit balance. It was mainly written for VPS/hosting style
+ * services where monthly billing is not always the best fit.
  *
- * @package    HourlyBilling
- * @author     TLFHost
+ * Keep in mind that billing code is sensitive. Test changes carefully.
  */
 
 if (!defined("WHMCS")) {
@@ -21,14 +20,11 @@ require_once __DIR__ . '/lib/Helper.php';
 require_once __DIR__ . '/lib/BillingEngine.php';
 require_once __DIR__ . '/lib/ServerManager.php';
 
-/**
- * Module configuration & admin-area settings.
- */
 function hourly_billing_config()
 {
     return [
         'name'        => 'Hourly Billing',
-        'description' => 'Hourly billing system for any WHMCS product using credit balance.',
+        'description' => 'Hourly billing for WHMCS products using the client credit balance.',
         'author'      => 'TLFHost',
         'language'    => 'english',
         'version'     => '1.0.0',
@@ -38,35 +34,32 @@ function hourly_billing_config()
                 'Type'         => 'text',
                 'Size'         => '5',
                 'Default'      => '24',
-                'Description'  => 'Minimum hours of credit a client must have to order an hourly product.',
+                'Description'  => 'Minimum number of funded hours required before a client can order an hourly product.',
             ],
             'terminate_grace_hours' => [
                 'FriendlyName' => 'Termination Grace Hours',
                 'Type'         => 'text',
                 'Size'         => '5',
                 'Default'      => '2',
-                'Description'  => 'Hours after suspension (zero balance) before the server is terminated.',
+                'Description'  => 'How many hours to wait after suspension before terminating the service.',
             ],
             'low_balance_warning_hours' => [
                 'FriendlyName' => 'Low Balance Warning Hours',
                 'Type'         => 'text',
                 'Size'         => '5',
                 'Default'      => '6',
-                'Description'  => 'Send an email warning when remaining credit covers fewer than this many hours.',
+                'Description'  => 'Send a warning email when the remaining credit covers less than this many hours.',
             ],
             'enable_logging' => [
                 'FriendlyName' => 'Enable Logging',
                 'Type'         => 'yesno',
                 'Default'      => 'yes',
-                'Description'  => 'Log all billing actions for debugging.',
+                'Description'  => 'Keep a log of billing actions. Useful while testing and debugging.',
             ],
         ],
     ];
 }
 
-/**
- * Activation: create required database tables + email templates.
- */
 function hourly_billing_activate()
 {
     try {
@@ -85,9 +78,6 @@ function hourly_billing_activate()
     }
 }
 
-/**
- * Deactivation: keep tables (safe). Drop only on explicit uninstall.
- */
 function hourly_billing_deactivate()
 {
     return [
@@ -96,9 +86,6 @@ function hourly_billing_deactivate()
     ];
 }
 
-/**
- * Create the email templates the module relies on (idempotent).
- */
 function hourly_billing_createEmailTemplates()
 {
     $templates = [
@@ -143,31 +130,31 @@ function hourly_billing_createEmailTemplates()
 
         if (!$exists) {
             Capsule::table('tblemailtemplates')->insert([
-                'type'     => 'product',
-                'name'     => $name,
-                'subject'  => $tpl['subject'],
-                'message'  => $tpl['message'],
-                'fromname' => '',
-                'fromemail'=> '',
-                'disabled' => 0,
-                'custom'   => 1,
-                'language' => '',
-                'copyto'   => '',
-                'plaintext'=> 0,
+                'type'      => 'product',
+                'name'      => $name,
+                'subject'   => $tpl['subject'],
+                'message'   => $tpl['message'],
+                'fromname'  => '',
+                'fromemail' => '',
+                'disabled'  => 0,
+                'custom'    => 1,
+                'language'  => '',
+                'copyto'    => '',
+                'plaintext' => 0,
             ]);
         }
     }
 }
 
-/**
- * Admin area output.
- */
 function hourly_billing_output($vars)
 {
     $modulelink = $vars['modulelink'];
     $action     = isset($_REQUEST['action']) ? $_REQUEST['action'] : 'dashboard';
 
-    // Handle product configuration save (POST only + CSRF protected)
+    /*
+     * Product rate save.
+     * This form is small, but still needs CSRF protection because it changes billing rules.
+     */
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['product_id'])) {
 
         if (!HourlyBilling\Helper::verifyCsrf()) {
@@ -184,12 +171,14 @@ function hourly_billing_output($vars)
             } else {
                 echo '<div class="errorbox">Invalid input. Please check the values.</div>';
             }
+
             $action = 'products';
         }
     }
 
-    // Whitelist the action to prevent unexpected values.
+    // Only these tabs should be accessible from the addon page.
     $allowed = ['dashboard', 'products', 'servers', 'logs'];
+
     if (!in_array($action, $allowed, true)) {
         $action = 'dashboard';
     }
@@ -200,12 +189,15 @@ function hourly_billing_output($vars)
         case 'servers':
             hourly_billing_renderServers($modulelink);
             break;
+
         case 'products':
             hourly_billing_renderProducts($modulelink);
             break;
+
         case 'logs':
             hourly_billing_renderLogs($modulelink);
             break;
+
         case 'dashboard':
         default:
             hourly_billing_renderDashboard($modulelink, $vars);
@@ -213,9 +205,6 @@ function hourly_billing_output($vars)
     }
 }
 
-/**
- * Dashboard tab: statistics overview.
- */
 function hourly_billing_renderDashboard($modulelink, $vars)
 {
     $stats = HourlyBilling\Database::getDashboardStats();
@@ -239,6 +228,7 @@ function hourly_billing_renderDashboard($modulelink, $vars)
         echo '<p>' . htmlspecialchars($card[0]) . '</p>';
         echo '</div></div></div>';
     }
+
     echo '</div>';
 
     echo '<div class="panel panel-default">';
@@ -252,12 +242,9 @@ function hourly_billing_renderDashboard($modulelink, $vars)
     echo '</div></div>';
 
     echo '<div class="infobox"><strong>Cron Status:</strong> '
-       . htmlspecialchars(HourlyBilling\Database::getLastCronRun()) . '</div>';
+        . htmlspecialchars(HourlyBilling\Database::getLastCronRun()) . '</div>';
 }
 
-/**
- * Products tab: assign hourly rates to WHMCS products.
- */
 function hourly_billing_renderProducts($modulelink)
 {
     $products = HourlyBilling\Database::getProductsWithRates();
@@ -265,8 +252,8 @@ function hourly_billing_renderProducts($modulelink)
 
     echo '<h3>Product Hourly Rates</h3>';
     echo '<p>Enable hourly billing per product and set the hourly rate. '
-       . 'Only enabled products will be billed hourly. Works with any product type '
-       . '(VPS, dedicated, hosting, backup storage, etc.).</p>';
+        . 'Only enabled products will be billed hourly. Works with any product type '
+        . '(VPS, dedicated, hosting, backup storage, etc.).</p>';
 
     echo '<table class="table table-striped">';
     echo '<thead><tr><th>Product</th><th>Hourly Rate</th><th>Enabled</th><th>Action</th></tr></thead>';
@@ -283,11 +270,11 @@ function hourly_billing_renderProducts($modulelink)
         echo '<td>' . $pname . ' <small>(ID: ' . $pid . ')</small></td>';
 
         echo '<td><input type="number" step="any" min="0" name="hourly_rate" '
-           . 'value="' . $rate . '" form="' . $formId . '" '
-           . 'class="form-control" style="width:140px;"></td>';
+            . 'value="' . $rate . '" form="' . $formId . '" '
+            . 'class="form-control" style="width:140px;"></td>';
 
         echo '<td><input type="checkbox" name="enabled" value="1" '
-           . 'form="' . $formId . '" ' . $checked . '></td>';
+            . 'form="' . $formId . '" ' . $checked . '></td>';
 
         echo '<td>';
         echo '<form id="' . $formId . '" method="post" action="' . $safeLink . '">';
@@ -303,9 +290,6 @@ function hourly_billing_renderProducts($modulelink)
     echo '</tbody></table>';
 }
 
-/**
- * Servers tab: list of active hourly servers.
- */
 function hourly_billing_renderServers($modulelink)
 {
     $servers = HourlyBilling\Database::getActiveHourlyServers();
@@ -313,11 +297,12 @@ function hourly_billing_renderServers($modulelink)
     echo '<h3>Active Hourly Servers</h3>';
     echo '<table class="table table-striped">';
     echo '<thead><tr><th>Service ID</th><th>Client</th><th>Product</th><th>Rate/h</th>'
-       . '<th>Client Credit</th><th>Status</th><th>Suspended At</th></tr></thead>';
+        . '<th>Client Credit</th><th>Status</th><th>Suspended At</th></tr></thead>';
     echo '<tbody>';
 
     foreach ($servers as $s) {
         $statusBadge = HourlyBilling\Helper::statusBadge($s['domainstatus']);
+
         echo '<tr>';
         echo '<td>' . (int) $s['service_id'] . '</td>';
         echo '<td>' . htmlspecialchars($s['client_name']) . '</td>';
@@ -332,9 +317,6 @@ function hourly_billing_renderServers($modulelink)
     echo '</tbody></table>';
 }
 
-/**
- * Logs tab.
- */
 function hourly_billing_renderLogs($modulelink)
 {
     $logs = HourlyBilling\Database::getLogs(100);
@@ -357,10 +339,6 @@ function hourly_billing_renderLogs($modulelink)
     echo '</tbody></table>';
 }
 
-/**
- * Client Area output for the Hourly Billing addon.
- * Accessible at: /index.php?m=hourly_billing
- */
 function hourly_billing_clientarea($vars)
 {
     $ca = new \WHMCS\ClientArea();
@@ -386,7 +364,10 @@ function hourly_billing_clientarea($vars)
         ->where('id', $loggedInUserId)
         ->value('credit');
 
-    // Use total_charged from the tracking table (fast, no per-service log counting).
+    /*
+     * Services are tracked in our own table, while status/domain/product data
+     * still comes from the normal WHMCS hosting and product tables.
+     */
     $services = Capsule::table('mod_hourly_billing_services as s')
         ->join('tblhosting as h', 's.service_id', '=', 'h.id')
         ->join('tblproducts as p', 's.product_id', '=', 'p.id')
@@ -429,6 +410,7 @@ function hourly_billing_clientarea($vars)
     }
 
     $hoursRemaining = $totalHourlyRate > 0 ? floor($credit / $totalHourlyRate) : 0;
+
     $runsOutAt = $totalHourlyRate > 0
         ? date('Y-m-d H:i', time() + ($hoursRemaining * 3600))
         : 'N/A';
@@ -436,6 +418,7 @@ function hourly_billing_clientarea($vars)
     $currencyRow = Capsule::table('tblcurrencies')
         ->where('default', 1)
         ->first();
+
     $curPrefix = $currencyRow ? $currencyRow->prefix : '';
     $curSuffix = $currencyRow ? $currencyRow->suffix : '';
 
