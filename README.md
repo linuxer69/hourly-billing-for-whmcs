@@ -375,7 +375,7 @@ This is a free community release and is provided as-is.
 |------|------|
 | Bug reports | https://github.com/linuxer69/hourly-billing-for-whmcs/issues |
 | Feature requests | https://github.com/linuxer69/hourly-billing-for-whmcs/issues |
-| Project page | https://tlfhost.com/hourllyblingwhmcs.html |
+| Project page | [https://tlfhost.com/hourllyblingwhmcs.html](https://tlfhost.com/programming/whmcs-hourly-billing-module/) |
 | Website | https://tlfhost.com |
 
 For now, GitHub Issues is the preferred place for bug reports and technical feedback.
